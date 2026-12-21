@@ -18,6 +18,8 @@ A macOS-style Launchpad for Windows 10 and 11: a full-screen grid of every insta
 - **Type** to search all apps. Initials work too: "vsc" finds Visual Studio Code.
 - **Enter** opens the highlighted app, **arrow keys** move, **Esc** closes.
 - **Right-click an app** to move it to another section. Your choice is remembered.
+- **Most Used** at the top shows the apps you open most from Launchpad (recent use counts more). Right-click an app to remove it from there.
+- **Gear button** (top right): change the background (blurred desktop, blurred wallpaper, your own picture, or a solid color), how dark it is, and Most Used options.
 - **Click the icon again** while it's open to close it.
 - **Ctrl+Q** fully quits it.
 

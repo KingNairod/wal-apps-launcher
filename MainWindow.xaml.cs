@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Windows;
@@ -11,6 +12,7 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Media.Effects;
 
 namespace Launchpad
 {
@@ -25,10 +27,15 @@ namespace Launchpad
         private bool _refreshing;
         private DateTime _lastHidden = DateTime.MinValue;
         private int _iconSize;
+        private bool _dialogOpen;
+        private readonly LaunchpadSettings _settings = LaunchpadSettings.Load();
+
+        public const string MostUsed = "Most Used";
 
         public MainWindow()
         {
             InitializeComponent();
+            ApplyBackground();
 
             _all = AppCatalog.Load();
             foreach (var app in _all) app.Category = Categories.For(app);
@@ -44,7 +51,12 @@ namespace Launchpad
 
             // Keep the grid a whole number of tiles wide so sections line up and stay centered.
             Root.SizeChanged += (_, _) =>
+            {
+                int before = Columns();
                 AppList.Width = Math.Max(TileWidth, Math.Floor(Root.ActualWidth / TileWidth) * TileWidth) + 4;
+                // Most Used fills one row, so rebuild it if the row length changed.
+                if (Columns() != before && SearchBox.Text.Length == 0) ApplyFilter();
+            };
 
             Deactivated += (_, _) => HideLauncher();
             Closing += (_, e) =>
@@ -61,12 +73,18 @@ namespace Launchpad
         public void ShowLauncher()
         {
             _hidden = false;
+            Log.Trace("show: background");
+            ApplyBackground();                                   // picks up a changed wallpaper
+            Log.Trace("show: filter");
             if (SearchBox.Text.Length > 0) SearchBox.Clear();   // also re-filters
             else ApplyFilter();
 
+            Log.Trace("show: handle");
             var hwnd = new WindowInteropHelper(this).EnsureHandle();
             NativeWindow.CoverMonitorUnderCursor(hwnd);
+            Log.Trace("show: show");
             Show();
+            Log.Trace("show: shown");
             Activate();
             SearchBox.Focus();
             Keyboard.Focus(SearchBox);
@@ -79,7 +97,7 @@ namespace Launchpad
 
         public void HideLauncher()
         {
-            if (_hidden || _quitting) return;
+            if (_hidden || _quitting || _dialogOpen) return;
             _hidden = true;
             _lastHidden = DateTime.UtcNow;
             Hide();
@@ -180,10 +198,11 @@ namespace Launchpad
             Placeholder.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
             _shown = !searching
-                ? _all
+                ? BuildBrowseList()
                 : _all.Select(a => (app: a, score: Score(a, q)))
                       .Where(t => t.score > 0)
                       .OrderByDescending(t => t.score)
+                      .ThenByDescending(t => Usage.Score(t.app.Id))   // equal matches: most used first
                       .ThenBy(t => t.app.Name, StringComparer.CurrentCultureIgnoreCase)
                       .Select(t => t.app)
                       .ToList();
@@ -193,7 +212,9 @@ namespace Launchpad
             if (!searching) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(AppItem.Category)));
             AppList.ItemsSource = view;
 
-            CategoryBar.ItemsSource = Categories.Order.Where(c => _all.Any(a => a.Category == c)).ToList();
+            var sections = Categories.Order.Where(c => _all.Any(a => a.Category == c)).ToList();
+            if (!searching && _shown.Count > 0 && _shown[0].Category == MostUsed) sections.Insert(0, MostUsed);
+            CategoryBar.ItemsSource = sections;
             CategoryBar.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
             NoResults.Visibility = _shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
@@ -202,6 +223,37 @@ namespace Launchpad
                 AppList.SelectedItem = _shown[0];
                 GetScrollViewer()?.ScrollToTop();
             }
+        }
+
+        /// <summary>All apps by section, with a "Most Used" row of copies on top.</summary>
+        private List<AppItem> BuildBrowseList()
+        {
+            foreach (var a in _all) a.Mirror = null;
+            if (!_settings.ShowMostUsed) return _all;
+
+            var top = Usage.Top(_all, Columns());
+            if (top.Count == 0) return _all;
+
+            var copies = top.Select(a =>
+            {
+                var copy = new AppItem
+                {
+                    Name = a.Name, Id = a.Id, Initials = a.Initials,
+                    Category = MostUsed, Original = a, IconRequested = true,
+                };
+                copy.Icon = a.Icon;
+                a.Mirror = copy;     // icon loaded later on the original shows here too
+                return copy;
+            });
+            return copies.Concat(_all).ToList();
+        }
+
+        /// <summary>How many tiles fit in one row.</summary>
+        private int Columns()
+        {
+            double w = AppList.Width;
+            if (double.IsNaN(w) || w <= TileWidth) return 8;
+            return Math.Max(1, (int)((w - 4) / TileWidth));
         }
 
         private static readonly char[] WordSeparators = { ' ', '-', '_', '.', '(', ')', '&', '+', ':' };
@@ -241,8 +293,9 @@ namespace Launchpad
 
         private void Item_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
         {
-            if (sender is not ListBoxItem { DataContext: AppItem app } item) return;
+            if (sender is not ListBoxItem { DataContext: AppItem tile } item) return;
             e.Handled = true;
+            var app = tile.Original ?? tile;
 
             var menu = new ContextMenu { PlacementTarget = item };
             var moveTo = new MenuItem { Header = "Move to section" };
@@ -253,6 +306,13 @@ namespace Launchpad
                 moveTo.Items.Add(choice);
             }
             menu.Items.Add(moveTo);
+
+            if (Usage.Score(app.Id) > 0)
+            {
+                var forget = new MenuItem { Header = "Remove from Most Used" };
+                forget.Click += (_, _) => { Usage.Forget(app.Id); ApplyFilter(); };
+                menu.Items.Add(forget);
+            }
 
             if (Categories.HasOverride(app))
             {
@@ -405,8 +465,139 @@ namespace Launchpad
         private void Launch(AppItem app)
         {
             if (app == null) return;
+            app = app.Original ?? app;
             HideLauncher();              // hide first so the app's window appears without delay
             AppCatalog.Launch(app);
+            Usage.Record(app.Id);
+        }
+
+        // ---- Background and settings menu ----------------------------------------
+
+        private static readonly (string Key, string Label, Color Color)[] Solids =
+        {
+            ("dark", "Dark gray", Color.FromRgb(0x1C, 0x1C, 0x22)),
+            ("black", "Black", Colors.Black),
+            ("navy", "Midnight blue", Color.FromRgb(0x0B, 0x15, 0x30)),
+            ("purple", "Deep purple", Color.FromRgb(0x1E, 0x10, 0x30)),
+            ("green", "Forest green", Color.FromRgb(0x0E, 0x1F, 0x17)),
+        };
+
+        private static readonly (string Label, double Value)[] DimLevels =
+        {
+            ("Light", 0.45), ("Medium", 0.69), ("Strong", 0.85),
+        };
+
+        private void Settings_Click(object sender, RoutedEventArgs e)
+        {
+            var menu = new ContextMenu { PlacementTarget = SettingsButton, Placement = PlacementMode.Bottom };
+
+            var bg = new MenuItem { Header = "Background" };
+            AddChoice(bg, "Blurred desktop", _settings.Background == "blur", () => SetBackground("blur"));
+            AddChoice(bg, "Blurred wallpaper", _settings.Background == "wallpaper", () => SetBackground("wallpaper"));
+            AddChoice(bg, "Picture...", _settings.Background == "image", ChoosePicture);
+            bg.Items.Add(new Separator());
+            foreach (var s in Solids)
+            {
+                var key = s.Key;
+                AddChoice(bg, s.Label, _settings.Background == key, () => SetBackground(key));
+            }
+            menu.Items.Add(bg);
+
+            var dim = new MenuItem { Header = "Darkness", IsEnabled = !Solids.Any(s => s.Key == _settings.Background) };
+            foreach (var d in DimLevels)
+            {
+                var value = d.Value;
+                AddChoice(dim, d.Label, Math.Abs(_settings.Dim - value) < 0.01, () =>
+                {
+                    _settings.Dim = value;
+                    _settings.Save();
+                    ApplyBackground();
+                });
+            }
+            menu.Items.Add(dim);
+            menu.Items.Add(new Separator());
+
+            AddChoice(menu, "Show Most Used", _settings.ShowMostUsed, () =>
+            {
+                _settings.ShowMostUsed = !_settings.ShowMostUsed;
+                _settings.Save();
+                ApplyFilter();
+            });
+            var clear = new MenuItem { Header = "Clear Most Used history" };
+            clear.Click += (_, _) => { Usage.Clear(); ApplyFilter(); };
+            menu.Items.Add(clear);
+
+            menu.Closed += (_, _) => SearchBox.Focus();
+            menu.IsOpen = true;
+        }
+
+        private static void AddChoice(ItemsControl parent, string label, bool isChecked, Action onClick)
+        {
+            var item = new MenuItem { Header = label, IsCheckable = true, IsChecked = isChecked };
+            item.Click += (_, _) => onClick();
+            parent.Items.Add(item);
+        }
+
+        private void SetBackground(string key)
+        {
+            _settings.Background = key;
+            _settings.Save();
+            ApplyBackground();
+        }
+
+        private void ChoosePicture()
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Choose a background picture",
+                Filter = "Pictures|*.jpg;*.jpeg;*.png;*.bmp;*.gif;*.tif;*.tiff;*.webp|All files|*.*",
+            };
+            if (File.Exists(_settings.ImagePath)) dialog.InitialDirectory = Path.GetDirectoryName(_settings.ImagePath);
+
+            bool? ok;
+            _dialogOpen = true;      // don't hide when the dialog takes focus
+            Topmost = false;
+            try { ok = dialog.ShowDialog(this); }
+            finally { Topmost = true; _dialogOpen = false; }
+
+            Activate();
+            SearchBox.Focus();
+            if (ok != true) return;
+
+            _settings.ImagePath = dialog.FileName;
+            SetBackground("image");
+        }
+
+        private void ApplyBackground()
+        {
+            BgImage.Visibility = Visibility.Collapsed;
+            BgImage.Source = null;
+            BgImage.Effect = null;
+            BgFill.Background = Brushes.Transparent;
+            BgDim.Opacity = _settings.Dim;
+
+            string mode = _settings.Background;
+            var solid = Solids.FirstOrDefault(s => s.Key == mode);
+            if (solid.Key != null)
+            {
+                BgFill.Background = new SolidColorBrush(solid.Color);
+                BgDim.Opacity = 0;
+                return;
+            }
+
+            if (mode == "wallpaper" || mode == "image")
+            {
+                bool blur = mode == "wallpaper";
+                var picture = BackgroundPicture.Load(blur ? BackgroundPicture.WallpaperPath() : _settings.ImagePath, blur);
+                if (picture != null)
+                {
+                    BgFill.Background = Brushes.Black;
+                    BgImage.Source = picture;
+                    if (blur) BgImage.Effect = new BlurEffect { Radius = 48, RenderingBias = RenderingBias.Performance };
+                    BgImage.Visibility = Visibility.Visible;
+                }
+                // Picture missing: falls back to the blurred desktop.
+            }
         }
 
         // ---- Icons ---------------------------------------------------------------
@@ -456,10 +647,20 @@ namespace Launchpad
         public string Category { get; set; }
         internal bool IconRequested { get; set; }
 
+        /// <summary>For a tile in Most Used: the real entry it copies.</summary>
+        internal AppItem Original { get; init; }
+        /// <summary>For a real entry: its copy in Most Used, if any.</summary>
+        internal AppItem Mirror { get; set; }
+
         public ImageSource Icon
         {
             get => _icon;
-            set { _icon = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon))); }
+            set
+            {
+                _icon = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon)));
+                if (Mirror != null) Mirror.Icon = value;
+            }
         }
 
         public event PropertyChangedEventHandler PropertyChanged;

@@ -11,6 +11,38 @@ namespace Launchpad
     /// Clicking the icon again starts a tiny second copy that only tells the running one
     /// to show itself (or hide, if already open) and then exits. That skips all the startup work.
     /// </summary>
+    /// <summary>Writes problems to %LOCALAPPDATA%\Launchpad\error.log (kept small).</summary>
+    internal static class Log
+    {
+        private static string FilePath => System.IO.Path.Combine(LaunchpadSettings.Dir, "error.log");
+        public static bool Verbose = Environment.GetEnvironmentVariable("LAUNCHPAD_TRACE") == "1";
+
+        public static void Trace(string message)
+        {
+            if (Verbose) Write("trace: " + message);
+        }
+
+        public static void Error(Exception ex)
+        {
+            if (ex != null) Write("error: " + ex);
+        }
+
+        private static void Write(string text)
+        {
+            try
+            {
+                System.IO.Directory.CreateDirectory(LaunchpadSettings.Dir);
+                var info = new System.IO.FileInfo(FilePath);
+                if (info.Exists && info.Length > 256 * 1024) info.Delete();
+                System.IO.File.AppendAllText(FilePath, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {text}{Environment.NewLine}");
+            }
+            catch
+            {
+                // Logging must never break the app.
+            }
+        }
+    }
+
     internal static class Program
     {
         private const string MutexName = @"Local\Launchpad.Instance";
@@ -39,7 +71,11 @@ namespace Launchpad
             using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            app.DispatcherUnhandledException += (_, e) => { Log.Error(e.Exception); e.Handled = true; };
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error(e.ExceptionObject as Exception);
+            Log.Trace("starting");
             var window = new MainWindow();
+            Log.Trace("window created");
 
             var listener = new Thread(() =>
             {
@@ -55,8 +91,10 @@ namespace Launchpad
 
             app.Startup += (_, _) =>
             {
+                Log.Trace("startup event");
                 if (background) window.Prewarm();
                 else window.ShowLauncher();
+                Log.Trace("startup done");
             };
             return app.Run();
         }
