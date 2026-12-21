@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net6.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>Launchpad</AssemblyName>
+    <RootNamespace>Launchpad</RootNamespace>
+    <ApplicationIcon>launchpad.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- Run on any newer installed .NET desktop runtime too (e.g. 9.0). -->
+    <RollForward>Major</RollForward>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="launchpad.ico" />
+  </ItemGroup>
+
+</Project>

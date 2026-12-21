@@ -1,0 +1,81 @@
+using System;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows;
+
+namespace Launchpad
+{
+    /// <summary>
+    /// Launchpad stays running in the background after the first open.
+    /// Clicking the icon again starts a tiny second copy that only tells the running one
+    /// to show itself (or hide, if already open) and then exits. That skips all the startup work.
+    /// </summary>
+    internal static class Program
+    {
+        private const string MutexName = @"Local\Launchpad.Instance";
+        private const string ToggleEventName = @"Local\Launchpad.Toggle";
+        private const string QuitEventName = @"Local\Launchpad.Quit";
+
+        [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
+        private const int ASFW_ANY = -1;
+
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            bool background = args.Contains("--background", StringComparer.OrdinalIgnoreCase);
+            bool quit = args.Contains("--quit", StringComparer.OrdinalIgnoreCase);
+
+            using var mutex = new Mutex(true, MutexName, out bool firstInstance);
+
+            if (!firstInstance)
+            {
+                if (!background) Signal(quit ? QuitEventName : ToggleEventName);
+                return 0;
+            }
+            if (quit) return 0;
+
+            using var toggle = new EventWaitHandle(false, EventResetMode.AutoReset, ToggleEventName);
+            using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
+
+            var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var window = new MainWindow();
+
+            var listener = new Thread(() =>
+            {
+                var handles = new WaitHandle[] { toggle, quitEvent };
+                while (true)
+                {
+                    int which = WaitHandle.WaitAny(handles);
+                    if (which == 0) app.Dispatcher.BeginInvoke(window.Toggle);
+                    else { app.Dispatcher.BeginInvoke(window.Quit); return; }
+                }
+            }) { IsBackground = true };
+            listener.Start();
+
+            app.Startup += (_, _) =>
+            {
+                if (background) window.Prewarm();
+                else window.ShowLauncher();
+            };
+            return app.Run();
+        }
+
+        private static void Signal(string name)
+        {
+            // Let the running copy take focus: Windows only lets the program the user clicked do that.
+            AllowSetForegroundWindow(ASFW_ANY);
+
+            // The first copy may still be creating its events: retry briefly.
+            for (int i = 0; i < 50; i++)
+            {
+                if (EventWaitHandle.TryOpenExisting(name, out var handle))
+                {
+                    using (handle) handle.Set();
+                    return;
+                }
+                Thread.Sleep(20);
+            }
+        }
+    }
+}

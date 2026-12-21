@@ -1,0 +1,467 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Data;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+
+namespace Launchpad
+{
+    public partial class MainWindow : Window
+    {
+        private const double TileWidth = 140; // 128 tile + 2 x 6 margin
+
+        private List<AppItem> _all;
+        private List<AppItem> _shown = new();
+        private bool _hidden = true;
+        private bool _quitting;
+        private bool _refreshing;
+        private DateTime _lastHidden = DateTime.MinValue;
+        private int _iconSize;
+
+        public MainWindow()
+        {
+            InitializeComponent();
+
+            _all = AppCatalog.Load();
+            foreach (var app in _all) app.Category = Categories.For(app);
+            SortAll();
+            ApplyFilter();
+
+            SourceInitialized += (_, _) =>
+            {
+                var hwnd = new WindowInteropHelper(this).Handle;
+                HwndSource.FromHwnd(hwnd).CompositionTarget.BackgroundColor = Colors.Transparent;
+                NativeWindow.EnableBackdrop(hwnd);
+            };
+
+            // Keep the grid a whole number of tiles wide so sections line up and stay centered.
+            Root.SizeChanged += (_, _) =>
+                AppList.Width = Math.Max(TileWidth, Math.Floor(Root.ActualWidth / TileWidth) * TileWidth) + 4;
+
+            Deactivated += (_, _) => HideLauncher();
+            Closing += (_, e) =>
+            {
+                if (_quitting) return;
+                e.Cancel = true;      // Alt+F4 just hides it; it keeps running for instant reopening.
+                HideLauncher();
+            };
+            PreviewMouseLeftButtonDown += Window_PreviewMouseLeftButtonDown;
+        }
+
+        // ---- Show / hide (the app stays running between opens) -------------------
+
+        public void ShowLauncher()
+        {
+            _hidden = false;
+            if (SearchBox.Text.Length > 0) SearchBox.Clear();   // also re-filters
+            else ApplyFilter();
+
+            var hwnd = new WindowInteropHelper(this).EnsureHandle();
+            NativeWindow.CoverMonitorUnderCursor(hwnd);
+            Show();
+            Activate();
+            SearchBox.Focus();
+            Keyboard.Focus(SearchBox);
+            Shade.BeginAnimation(OpacityProperty, new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(80)));
+            GetScrollViewer()?.ScrollToTop();   // always reopen at the top
+
+            StartIconLoading(_all);
+            RefreshCatalogInBackground();
+        }
+
+        public void HideLauncher()
+        {
+            if (_hidden || _quitting) return;
+            _hidden = true;
+            _lastHidden = DateTime.UtcNow;
+            Hide();
+        }
+
+        /// <summary>Clicking the icon opens it, or closes it if it's already open.</summary>
+        public void Toggle()
+        {
+            if (!_hidden) HideLauncher();
+            // Clicking the taskbar icon while open first hides it (focus moves to the taskbar),
+            // then the click arrives: don't reopen it straight away.
+            else if ((DateTime.UtcNow - _lastHidden).TotalMilliseconds < 600) return;
+            else ShowLauncher();
+        }
+
+        /// <summary>Started at sign-in: build everything off-screen so the first open is instant.</summary>
+        public void Prewarm()
+        {
+            ShowActivated = false;
+            ShowInTaskbar = false;
+            Left = -32000;
+            Top = -32000;
+            Width = SystemParameters.PrimaryScreenWidth;
+            Height = SystemParameters.PrimaryScreenHeight;
+            Show();
+            UpdateLayout();
+            StartIconLoading(_all);
+            Hide();
+            _hidden = true;
+            ShowActivated = true;
+            ShowInTaskbar = true;
+        }
+
+        public void Quit()
+        {
+            _quitting = true;
+            Close();
+            Application.Current.Shutdown();
+        }
+
+        /// <summary>Picks up apps installed or removed since last time, without slowing the open.</summary>
+        private void RefreshCatalogInBackground()
+        {
+            if (_refreshing) return;
+            _refreshing = true;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    var fresh = AppCatalog.Load();
+                    Dispatcher.BeginInvoke(() => MergeCatalog(fresh));
+                }
+                catch
+                {
+                    // Keep the current list.
+                }
+                finally
+                {
+                    _refreshing = false;
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+        }
+
+        private void MergeCatalog(List<AppItem> fresh)
+        {
+            var current = _all.ToDictionary(a => a.Id, StringComparer.OrdinalIgnoreCase);
+            bool changed = fresh.Count != _all.Count || fresh.Any(f => !current.ContainsKey(f.Id) || current[f.Id].Name != f.Name);
+            if (!changed) return;
+
+            // Reuse existing entries so their icons don't reload.
+            var merged = fresh.Select(f => current.TryGetValue(f.Id, out var existing) && existing.Name == f.Name ? existing : f).ToList();
+            var added = merged.Where(a => a.Category == null).ToList();
+            foreach (var app in added) app.Category = Categories.For(app);
+
+            _all = merged;
+            SortAll();
+            if (SearchBox.Text.Length == 0) ApplyFilter();
+            StartIconLoading(added);
+        }
+
+        // Category order first, then A-Z, so list order matches what's on screen.
+        private void SortAll() =>
+            _all = _all.OrderBy(a => Categories.Rank(a.Category))
+                       .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
+                       .ToList();
+
+        // ---- Search ----------------------------------------------------------
+
+        private void SearchBox_TextChanged(object sender, TextChangedEventArgs e) => ApplyFilter();
+
+        private void ApplyFilter()
+        {
+            string q = SearchBox.Text.Trim();
+            bool searching = q.Length > 0;
+            Placeholder.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            _shown = !searching
+                ? _all
+                : _all.Select(a => (app: a, score: Score(a, q)))
+                      .Where(t => t.score > 0)
+                      .OrderByDescending(t => t.score)
+                      .ThenBy(t => t.app.Name, StringComparer.CurrentCultureIgnoreCase)
+                      .Select(t => t.app)
+                      .ToList();
+
+            // Browsing shows sections; searching shows one ranked list (best match first).
+            var view = new ListCollectionView(_shown);
+            if (!searching) view.GroupDescriptions.Add(new PropertyGroupDescription(nameof(AppItem.Category)));
+            AppList.ItemsSource = view;
+
+            CategoryBar.ItemsSource = Categories.Order.Where(c => _all.Any(a => a.Category == c)).ToList();
+            CategoryBar.Visibility = searching ? Visibility.Collapsed : Visibility.Visible;
+            NoResults.Visibility = _shown.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            if (_shown.Count > 0)
+            {
+                AppList.SelectedItem = _shown[0];
+                GetScrollViewer()?.ScrollToTop();
+            }
+        }
+
+        private static readonly char[] WordSeparators = { ' ', '-', '_', '.', '(', ')', '&', '+', ':' };
+
+        private static int Score(AppItem app, string query)
+        {
+            string name = app.Name;
+            const StringComparison ic = StringComparison.OrdinalIgnoreCase;
+
+            if (name.Equals(query, ic)) return 100;
+            if (name.StartsWith(query, ic)) return 80;
+            if (name.Split(WordSeparators, StringSplitOptions.RemoveEmptyEntries).Any(w => w.StartsWith(query, ic))) return 60;
+            if (app.Initials.StartsWith(query, ic)) return 50;            // "vsc" -> Visual Studio Code
+            if (name.Contains(query, ic)) return 40;
+
+            var terms = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (terms.Length > 1 && terms.All(t => name.Contains(t, ic))) return 30;
+            if (app.Category.StartsWith(query, ic)) return 10;            // "games" lists every game
+            return 0;
+        }
+
+        // ---- Sections --------------------------------------------------------
+
+        private void Category_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not Button { Content: string category }) return;
+            var sv = GetScrollViewer();
+            var group = FindVisualChildren<GroupItem>(AppList)
+                .FirstOrDefault(g => g.DataContext is CollectionViewGroup cvg && Equals(cvg.Name, category));
+            if (sv == null || group == null) return;
+
+            double top = group.TranslatePoint(new Point(0, 0), sv).Y + sv.VerticalOffset;
+            sv.ScrollToVerticalOffset(top);
+            AppList.SelectedItem = _shown.FirstOrDefault(a => a.Category == category);
+            SearchBox.Focus();
+        }
+
+        private void Item_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is not ListBoxItem { DataContext: AppItem app } item) return;
+            e.Handled = true;
+
+            var menu = new ContextMenu { PlacementTarget = item };
+            var moveTo = new MenuItem { Header = "Move to section" };
+            foreach (var category in Categories.Order)
+            {
+                var choice = new MenuItem { Header = category, IsCheckable = true, IsChecked = category == app.Category };
+                choice.Click += (_, _) => MoveApp(app, category);
+                moveTo.Items.Add(choice);
+            }
+            menu.Items.Add(moveTo);
+
+            if (Categories.HasOverride(app))
+            {
+                var reset = new MenuItem { Header = "Reset to automatic section" };
+                reset.Click += (_, _) => MoveApp(app, null);
+                menu.Items.Add(reset);
+            }
+
+            menu.Closed += (_, _) => SearchBox.Focus();
+            menu.IsOpen = true;
+        }
+
+        private void MoveApp(AppItem app, string category)
+        {
+            Categories.SetOverride(app, category);
+            app.Category = Categories.For(app);
+            SortAll();
+            ApplyFilter();
+            AppList.SelectedItem = app;
+            AppList.ScrollIntoView(app);
+        }
+
+        // ---- Keyboard ----------------------------------------------------------
+
+        private void SearchBox_PreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            switch (e.Key)
+            {
+                case Key.Enter:
+                    Launch(AppList.SelectedItem as AppItem ?? _shown.FirstOrDefault());
+                    e.Handled = true;
+                    break;
+                case Key.Escape:
+                    if (SearchBox.Text.Length > 0) SearchBox.Clear();
+                    else HideLauncher();
+                    e.Handled = true;
+                    break;
+                case Key.Q when (Keyboard.Modifiers & ModifierKeys.Control) != 0:
+                    Quit();       // fully exit; it starts again next time you click the icon
+                    e.Handled = true;
+                    break;
+                case Key.Right: MoveIndex(1); e.Handled = true; break;
+                case Key.Left: MoveIndex(-1); e.Handled = true; break;
+                case Key.Down: MoveRow(+1, 1); e.Handled = true; break;
+                case Key.Up: MoveRow(-1, 1); e.Handled = true; break;
+                case Key.PageDown: MoveRow(+1, 4); e.Handled = true; break;
+                case Key.PageUp: MoveRow(-1, 4); e.Handled = true; break;
+            }
+        }
+
+        private void MoveIndex(int delta)
+        {
+            if (_shown.Count == 0) return;
+            int i = Math.Max(0, _shown.IndexOf(AppList.SelectedItem as AppItem));
+            Select(_shown[Math.Clamp(i + delta, 0, _shown.Count - 1)]);
+        }
+
+        // Up/down by what's actually on screen, since sections make rows uneven.
+        private void MoveRow(int direction, int rows)
+        {
+            var tiles = FindVisualChildren<ListBoxItem>(AppList)
+                .Where(t => t.DataContext is AppItem)
+                .Select(t => (app: (AppItem)t.DataContext, pos: t.TranslatePoint(new Point(t.ActualWidth / 2, t.ActualHeight / 2), AppList)))
+                .ToList();
+            if (tiles.Count == 0) return;
+
+            var current = tiles.FirstOrDefault(t => t.app == AppList.SelectedItem);
+            if (current.app == null) { Select(tiles[0].app); return; }
+
+            for (int r = 0; r < rows; r++)
+            {
+                var cur = current;
+                var ahead = tiles.Where(t => direction > 0 ? t.pos.Y > cur.pos.Y + 20 : t.pos.Y < cur.pos.Y - 20).ToList();
+                if (ahead.Count == 0) break;
+                double rowY = direction > 0 ? ahead.Min(t => t.pos.Y) : ahead.Max(t => t.pos.Y);
+                current = ahead.Where(t => Math.Abs(t.pos.Y - rowY) < 20)
+                               .OrderBy(t => Math.Abs(t.pos.X - cur.pos.X))
+                               .First();
+            }
+            Select(current.app);
+        }
+
+        private void Select(AppItem app)
+        {
+            AppList.SelectedItem = app;
+            AppList.ScrollIntoView(app);
+        }
+
+        // ---- Mouse -------------------------------------------------------------
+
+        private void Item_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+        {
+            if (sender is ListBoxItem { DataContext: AppItem app }) Launch(app);
+        }
+
+        // Clicking empty space closes the launcher, like macOS Launchpad.
+        private void Window_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        {
+            var hit = e.OriginalSource as DependencyObject;
+            if (hit == null) return;
+            if (FindAncestor<ListBoxItem>(hit) != null) return;
+            if (FindAncestor<GroupItem>(hit) != null) return;
+            if (FindAncestor<ButtonBase>(hit) != null) return;
+            if (FindAncestor<MenuItem>(hit) != null) return;
+            if (FindAncestor<ScrollBar>(hit) != null) return;
+            if (IsInside(hit, SearchBorder)) return;
+            HideLauncher();
+        }
+
+        // ---- Tree helpers ------------------------------------------------------
+
+        private ScrollViewer GetScrollViewer() => FindVisualChildren<ScrollViewer>(AppList).FirstOrDefault();
+
+        private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
+        {
+            if (parent == null) yield break;
+            int n = VisualTreeHelper.GetChildrenCount(parent);
+            for (int i = 0; i < n; i++)
+            {
+                var child = VisualTreeHelper.GetChild(parent, i);
+                if (child is T t) yield return t;
+                foreach (var deeper in FindVisualChildren<T>(child)) yield return deeper;
+            }
+        }
+
+        private static T FindAncestor<T>(DependencyObject d) where T : DependencyObject
+        {
+            while (d != null)
+            {
+                if (d is T t) return t;
+                d = d is Visual or System.Windows.Media.Media3D.Visual3D
+                    ? VisualTreeHelper.GetParent(d)
+                    : LogicalTreeHelper.GetParent(d);
+            }
+            return null;
+        }
+
+        private static bool IsInside(DependencyObject d, DependencyObject container)
+        {
+            while (d != null)
+            {
+                if (d == container) return true;
+                d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            }
+            return false;
+        }
+
+        // ---- Launch / close ------------------------------------------------------
+
+        private void Launch(AppItem app)
+        {
+            if (app == null) return;
+            HideLauncher();              // hide first so the app's window appears without delay
+            AppCatalog.Launch(app);
+        }
+
+        // ---- Icons ---------------------------------------------------------------
+
+        /// <summary>Loads icons not yet loaded. Runs once at start, then only for newly installed apps.</summary>
+        private void StartIconLoading(IEnumerable<AppItem> apps)
+        {
+            if (_iconSize == 0)
+                _iconSize = Math.Max(64, (int)Math.Round(64 * VisualTreeHelper.GetDpi(this).DpiScaleX));
+            int size = _iconSize;
+
+            var todo = apps.Where(a => !a.IconRequested).ToList();
+            if (todo.Count == 0) return;
+            foreach (var app in todo) app.IconRequested = true;
+
+            var dispatcher = Dispatcher;
+            int threads = Math.Min(4, todo.Count);
+
+            // Interleave so each thread starts near the top of the list (what's on screen first).
+            for (int t = 0; t < threads; t++)
+            {
+                int slot = t;
+                var slice = todo.Where((_, i) => i % threads == slot).ToList();
+                var thread = new Thread(() =>
+                {
+                    foreach (var app in slice)
+                    {
+                        if (_quitting) return;
+                        var icon = IconCache.Get(app, size);
+                        if (icon != null) dispatcher.BeginInvoke(() => app.Icon = icon);
+                    }
+                });
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.IsBackground = true;
+                thread.Start();
+            }
+        }
+    }
+
+    public class AppItem : INotifyPropertyChanged
+    {
+        private ImageSource _icon;
+
+        public string Name { get; init; }
+        public string Id { get; init; }
+        public string Initials { get; init; }
+        public string Category { get; set; }
+        internal bool IconRequested { get; set; }
+
+        public ImageSource Icon
+        {
+            get => _icon;
+            set { _icon = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Icon))); }
+        }
+
+        public event PropertyChangedEventHandler PropertyChanged;
+    }
+}
