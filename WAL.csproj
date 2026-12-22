@@ -2,14 +2,17 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net6.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
     <UseWPF>true</UseWPF>
-    <AssemblyName>Launchpad</AssemblyName>
+    <AssemblyName>WAL</AssemblyName>
     <RootNamespace>Launchpad</RootNamespace>
     <ApplicationIcon>launchpad.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Run on any newer installed .NET desktop runtime too (e.g. 9.0). -->
     <RollForward>Major</RollForward>
+    <Version>1.2.0</Version>
+    <Product>WAL - Apps Launcher for Windows</Product>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
   </PropertyGroup>

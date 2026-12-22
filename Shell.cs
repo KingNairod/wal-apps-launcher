@@ -78,7 +78,7 @@ namespace Launchpad
     internal static class IconCache
     {
         private static readonly string Dir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Launchpad", "IconCache");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAL", "IconCache");
 
         private static readonly TimeSpan MaxAge = TimeSpan.FromDays(7);
 

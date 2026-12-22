@@ -1,15 +1,21 @@
-# Launchpad for Windows
+# WAL - Apps Launcher for Windows
 
 A macOS-style Launchpad for Windows 10 and 11: a full-screen grid of every installed app, sorted into sections, with instant search.
 
-## Download and run
+*(Formerly "Launchpad for Windows".)*
 
-1. Go to **Releases** on the right of this page and download `Launchpad.zip`.
+## Get it
+
+**Microsoft Store:** https://apps.microsoft.com/detail/9N6HNLHLJL5J (easiest: installs, updates and starts in the background automatically)
+
+**Or download it from GitHub:**
+
+1. Go to **Releases** on the right of this page and download `WAL.zip`.
 2. Unzip it anywhere, for example your Documents folder.
-3. Double-click `Launchpad.exe`.
+3. Double-click `WAL.exe`.
    - Windows may say **"Windows protected your PC"** because the app isn't signed. Click **More info**, then **Run anyway**.
-   - If it asks you to install **.NET Desktop Runtime**, click Yes, or get it from https://dotnet.microsoft.com/download/dotnet (version 6 or newer, "Desktop Runtime", x64).
-4. To pin it: right-click `Launchpad.exe`, choose **Show more options → Pin to taskbar**.
+   - If it asks you to install **.NET Desktop Runtime**, click Yes, or get it from https://dotnet.microsoft.com/download/dotnet (version 8 or newer, "Desktop Runtime", x64).
+4. To pin it: right-click `WAL.exe`, choose **Show more options → Pin to taskbar**.
 
 ## Using it
 
@@ -18,21 +24,31 @@ A macOS-style Launchpad for Windows 10 and 11: a full-screen grid of every insta
 - **Type** to search all apps. Initials work too: "vsc" finds Visual Studio Code.
 - **Enter** opens the highlighted app, **arrow keys** move, **Esc** closes.
 - **Right-click an app** to move it to another section. Your choice is remembered.
-- **Most Used** at the top shows the apps you open most from Launchpad (recent use counts more). Right-click an app to remove it from there.
+- **Most Used** at the top shows the apps you open most from WAL (recent use counts more). Right-click an app to remove it from there.
 - **Gear button** (top right): change the background (blurred desktop, blurred wallpaper, your own picture, or a solid color), how dark it is, and Most Used options.
 - **Click the icon again** while it's open to close it.
 - **Ctrl+Q** fully quits it.
 
 After the first open, it keeps running in the background so it opens instantly.
 
-### Optional: open instantly from startup
+### Optional: open instantly from startup (GitHub version)
 
-Press **Win + R**, type `shell:startup`, press Enter, and create a shortcut there to `Launchpad.exe` with ` --background` added after the path in the shortcut's Target box.
+The Store version does this by itself. For the zip version, press **Win + R**, type `shell:startup`, press Enter, and create a shortcut there to `WAL.exe` with ` --background` added after the path in the shortcut's Target box.
+
+### Upgrading from "Launchpad"
+
+WAL keeps its settings in `%LOCALAPPDATA%\WAL` instead of `%LOCALAPPDATA%\Launchpad`. To keep your sections and background, quit the old Launchpad (Ctrl+Q) and copy the files from the old folder into the new one.
+
+## Privacy
+
+WAL collects nothing and makes no network connections. See [PRIVACY.md](PRIVACY.md).
 
 ## Building from source
 
-Needs the .NET 6 SDK or newer.
+Needs the .NET 8 SDK or newer.
 
 ```
-dotnet publish Launchpad.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o build
+dotnet publish WAL.csproj -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o build
 ```
+
+The `packaging` folder holds the MSIX manifest and logos used for the Microsoft Store build.

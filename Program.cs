@@ -45,9 +45,23 @@ namespace Launchpad
 
     internal static class Program
     {
-        private const string MutexName = @"Local\Launchpad.Instance";
-        private const string ToggleEventName = @"Local\Launchpad.Toggle";
-        private const string QuitEventName = @"Local\Launchpad.Quit";
+        private const string MutexName = @"Local\WAL.Instance";
+        private const string ToggleEventName = @"Local\WAL.Toggle";
+        private const string QuitEventName = @"Local\WAL.Quit";
+
+        /// <summary>True when Windows started the app at sign-in (the package's startup task).</summary>
+        private static bool StartedAtSignIn()
+        {
+            try
+            {
+                var activation = Windows.ApplicationModel.AppInstance.GetActivatedEventArgs();
+                return activation != null && activation.Kind == Windows.ApplicationModel.Activation.ActivationKind.StartupTask;
+            }
+            catch
+            {
+                return false; // Not running as a Store package.
+            }
+        }
 
         [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
         private const int ASFW_ANY = -1;
@@ -55,7 +69,7 @@ namespace Launchpad
         [STAThread]
         private static int Main(string[] args)
         {
-            bool background = args.Contains("--background", StringComparer.OrdinalIgnoreCase);
+            bool background = args.Contains("--background", StringComparer.OrdinalIgnoreCase) || StartedAtSignIn();
             bool quit = args.Contains("--quit", StringComparer.OrdinalIgnoreCase);
 
             using var mutex = new Mutex(true, MutexName, out bool firstInstance);

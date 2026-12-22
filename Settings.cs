@@ -17,7 +17,7 @@ namespace Launchpad
         public bool ShowMostUsed { get; set; } = true;
 
         internal static string Dir => Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Launchpad");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAL");
 
         private static string FilePath => Path.Combine(Dir, "settings.json");
 

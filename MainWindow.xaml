@@ -1,7 +1,7 @@
 <Window x:Class="Launchpad.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Launchpad"
+        Title="WAL"
         WindowStyle="None"
         AllowsTransparency="False"
         Background="Transparent"

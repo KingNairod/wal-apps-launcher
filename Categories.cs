@@ -24,7 +24,7 @@ namespace Launchpad
         };
 
         private static readonly string OverridesFile = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Launchpad", "categories.json");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WAL", "categories.json");
 
         private static Dictionary<string, string> _overrides;
 
