@@ -238,7 +238,7 @@ namespace Launchpad
             {
                 var copy = new AppItem
                 {
-                    Name = a.Name, Id = a.Id, Initials = a.Initials,
+                    Name = a.Name, Id = a.Id, Initials = a.Initials, Target = a.Target,
                     Category = MostUsed, Original = a, IconRequested = true,
                 };
                 copy.Icon = a.Icon;
@@ -321,6 +321,14 @@ namespace Launchpad
                 menu.Items.Add(reset);
             }
 
+            if (app.Target != null)
+            {
+                menu.Items.Add(new Separator());
+                var remove = new MenuItem { Header = "Remove from WAL" };
+                remove.Click += (_, _) => RemoveCustomApp(app);
+                menu.Items.Add(remove);
+            }
+
             menu.Closed += (_, _) => SearchBox.Focus();
             menu.IsOpen = true;
         }
@@ -334,6 +342,134 @@ namespace Launchpad
             AppList.SelectedItem = app;
             AppList.ScrollIntoView(app);
         }
+
+        // ---- Added programs (.exe files Windows doesn't list) ----------------------
+
+        private void ChooseAppToAdd()
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Add a program to WAL",
+                Filter = "Programs and shortcuts|*.exe;*.lnk;*.bat;*.cmd|All files|*.*",
+                Multiselect = true,
+                DereferenceLinks = false,   // keep a shortcut's own arguments and icon
+            };
+
+            bool? ok;
+            _dialogOpen = true;      // don't hide when the dialog takes focus
+            Topmost = false;
+            try { ok = dialog.ShowDialog(this); }
+            finally { Topmost = true; _dialogOpen = false; }
+
+            Activate();
+            SearchBox.Focus();
+            if (ok != true) return;
+            AskSectionAndAdd(dialog.FileNames, SettingsButton, PlacementMode.Bottom);
+        }
+
+        /// <summary>Asks which section the new program(s) go in, then adds them.</summary>
+        private void AskSectionAndAdd(IEnumerable<string> paths, UIElement target, PlacementMode placement)
+        {
+            var fresh = new List<AppItem>();
+            AppItem already = null;
+            foreach (var raw in paths)
+            {
+                if (!CustomApps.IsSupported(raw)) continue;
+                string path = Path.GetFullPath(raw);
+                string name = Path.GetFileNameWithoutExtension(path);
+                // Same file, or a shortcut to an app WAL already lists under that name.
+                var existing = _all.FirstOrDefault(a => string.Equals(a.Id, path, StringComparison.OrdinalIgnoreCase)) ??
+                               _all.FirstOrDefault(a => string.Equals(a.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (existing != null) { already ??= existing; continue; }
+                if (fresh.Any(f => string.Equals(f.Id, path, StringComparison.OrdinalIgnoreCase))) continue;
+                fresh.Add(CustomApps.ToItem(path));
+            }
+
+            if (fresh.Count == 0)
+            {
+                // Already in WAL (or not a program): just show it.
+                if (already != null) ShowApp(already);
+                return;
+            }
+
+            var menu = new ContextMenu { PlacementTarget = target, Placement = placement };
+            string what = fresh.Count == 1 ? "\u201C" + fresh[0].Name + "\u201D" : fresh.Count + " programs";
+            menu.Items.Add(new MenuItem { Header = "Add " + what + " to:", IsEnabled = false });
+            var auto = new MenuItem { Header = "Let WAL choose" };
+            auto.Click += (_, _) => AddCustomApps(fresh, null);
+            menu.Items.Add(auto);
+            menu.Items.Add(new Separator());
+            foreach (var category in Categories.Order)
+            {
+                var choice = new MenuItem { Header = category };
+                choice.Click += (_, _) => AddCustomApps(fresh, category);
+                menu.Items.Add(choice);
+            }
+            menu.Closed += (_, _) => SearchBox.Focus();
+            menu.IsOpen = true;
+        }
+
+        private void AddCustomApps(List<AppItem> items, string category)
+        {
+            foreach (var item in items)
+            {
+                CustomApps.Add(item.Target);
+                if (category != null) Categories.SetOverride(item, category);
+                item.Category = Categories.For(item);
+                _all.Add(item);
+            }
+            SortAll();
+            StartIconLoading(items);
+            ShowApp(items[0]);
+        }
+
+        private void RemoveCustomApp(AppItem app)
+        {
+            CustomApps.Remove(app.Target);
+            Usage.Forget(app.Id);
+            if (Categories.HasOverride(app)) Categories.SetOverride(app, null);
+            _all.Remove(app);
+            ApplyFilter();
+        }
+
+        /// <summary>Clears the search and scrolls to an app.</summary>
+        private void ShowApp(AppItem app)
+        {
+            if (SearchBox.Text.Length > 0) SearchBox.Clear();   // also re-filters
+            else ApplyFilter();
+            Dispatcher.BeginInvoke(() => Select(app), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+
+        /// <summary>Programs dropped on WAL.exe (or passed to it) while it was already running.</summary>
+        public void AddPending()
+        {
+            var paths = CustomApps.TakePending();
+            if (paths.Count == 0) return;
+            if (_hidden) ShowLauncher();
+            // Wait until the window is on screen so the menu appears in the middle of it.
+            Dispatcher.BeginInvoke(() => AskSectionAndAdd(paths, Root, PlacementMode.Center),
+                System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        }
+
+        private void Window_PreviewDragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = DroppedPrograms(e).Any() ? DragDropEffects.Link : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void Window_PreviewDrop(object sender, DragEventArgs e)
+        {
+            var paths = DroppedPrograms(e).ToList();
+            e.Handled = true;
+            if (paths.Count == 0) return;
+            Activate();
+            AskSectionAndAdd(paths, Root, PlacementMode.MousePoint);
+        }
+
+        private static IEnumerable<string> DroppedPrograms(DragEventArgs e) =>
+            e.Data.GetData(DataFormats.FileDrop) is string[] files
+                ? files.Where(CustomApps.IsSupported)
+                : Enumerable.Empty<string>();
 
         // ---- Keyboard ----------------------------------------------------------
 
@@ -491,6 +627,11 @@ namespace Launchpad
         {
             var menu = new ContextMenu { PlacementTarget = SettingsButton, Placement = PlacementMode.Bottom };
 
+            var add = new MenuItem { Header = "Add app..." };
+            add.Click += (_, _) => ChooseAppToAdd();
+            menu.Items.Add(add);
+            menu.Items.Add(new Separator());
+
             var bg = new MenuItem { Header = "Background" };
             AddChoice(bg, "Blurred desktop", _settings.Background == "blur", () => SetBackground("blur"));
             AddChoice(bg, "Blurred wallpaper", _settings.Background == "wallpaper", () => SetBackground("wallpaper"));
@@ -645,6 +786,8 @@ namespace Launchpad
         public string Id { get; init; }
         public string Initials { get; init; }
         public string Category { get; set; }
+        /// <summary>For a program the user added by hand: the file to run. Null for listed apps.</summary>
+        internal string Target { get; init; }
         internal bool IconRequested { get; set; }
 
         /// <summary>For a tile in Most Used: the real entry it copies.</summary>

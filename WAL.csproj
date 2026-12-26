@@ -11,7 +11,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- Run on any newer installed .NET desktop runtime too (e.g. 9.0). -->
     <RollForward>Major</RollForward>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Product>WAL - Apps Launcher for Windows</Product>
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>

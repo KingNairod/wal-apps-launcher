@@ -24,6 +24,7 @@ A macOS-style Launchpad for Windows 10 and 11: a full-screen grid of every insta
 - **Type** to search all apps. Initials work too: "vsc" finds Visual Studio Code.
 - **Enter** opens the highlighted app, **arrow keys** move, **Esc** closes.
 - **Right-click an app** to move it to another section. Your choice is remembered.
+- **Add any program** that isn't listed, like a portable or self-made `.exe`: **Gear → Add app...**, or drag the `.exe` (or a shortcut, `.bat` or `.cmd`) onto the WAL window, or onto `WAL.exe` itself in the GitHub version. Pick a section and it shows up like any other app, with its own icon, in search and Most Used. Right-click it → **Remove from WAL** to take it out.
 - **Most Used** at the top shows the apps you open most from WAL (recent use counts more). Right-click an app to remove it from there.
 - **Gear button** (top right): change the background (blurred desktop, blurred wallpaper, your own picture, or a solid color), how dark it is, and Most Used options.
 - **Click the icon again** while it's open to close it.

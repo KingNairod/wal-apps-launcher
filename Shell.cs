@@ -47,13 +47,35 @@ namespace Launchpad
                 list.Add(new AppItem { Name = name, Id = id, Initials = MakeInitials(name) });
             }
 
+            // Programs the user added by hand.
+            foreach (var custom in CustomApps.Items())
+                if (seen.Add(custom.Id)) list.Add(custom);
+
             return list.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
         }
 
-        public static string ParsingName(AppItem app) => @"shell:AppsFolder\" + app.Id;
+        public static string ParsingName(AppItem app) => app.Target ?? @"shell:AppsFolder\" + app.Id;
 
         public static void Launch(AppItem app)
         {
+            if (app.Target != null)
+            {
+                // An added program: run the file itself, from its own folder.
+                try
+                {
+                    Process.Start(new ProcessStartInfo(app.Target)
+                    {
+                        UseShellExecute = true,
+                        WorkingDirectory = Path.GetDirectoryName(app.Target),
+                    });
+                }
+                catch (Exception ex)
+                {
+                    Log.Error(ex);
+                }
+                return;
+            }
+
             try
             {
                 Process.Start(new ProcessStartInfo(ParsingName(app)) { UseShellExecute = true });
@@ -69,7 +91,7 @@ namespace Launchpad
             try { return Path.GetExtension(id); } catch { return ""; }
         }
 
-        private static string MakeInitials(string name) =>
+        internal static string MakeInitials(string name) =>
             new string(name.Split(new[] { ' ', '-', '_', '.' }, StringSplitOptions.RemoveEmptyEntries)
                            .Select(w => w[0]).ToArray());
     }

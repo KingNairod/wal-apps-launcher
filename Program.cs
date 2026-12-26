@@ -48,6 +48,7 @@ namespace Launchpad
         private const string MutexName = @"Local\WAL.Instance";
         private const string ToggleEventName = @"Local\WAL.Toggle";
         private const string QuitEventName = @"Local\WAL.Quit";
+        private const string AddEventName = @"Local\WAL.Add";
 
         /// <summary>True when Windows started the app at sign-in (the package's startup task).</summary>
         private static bool StartedAtSignIn()
@@ -71,18 +72,27 @@ namespace Launchpad
         {
             bool background = args.Contains("--background", StringComparer.OrdinalIgnoreCase) || StartedAtSignIn();
             bool quit = args.Contains("--quit", StringComparer.OrdinalIgnoreCase);
+            // Programs dropped on WAL.exe or its shortcut arrive as file paths: add them.
+            var toAdd = args.Where(a => !a.StartsWith("--") && CustomApps.IsSupported(a)).ToList();
 
             using var mutex = new Mutex(true, MutexName, out bool firstInstance);
 
             if (!firstInstance)
             {
-                if (!background) Signal(quit ? QuitEventName : ToggleEventName);
+                if (toAdd.Count > 0)
+                {
+                    CustomApps.QueuePending(toAdd);
+                    Signal(AddEventName);
+                }
+                else if (!background) Signal(quit ? QuitEventName : ToggleEventName);
                 return 0;
             }
             if (quit) return 0;
+            if (toAdd.Count > 0) { CustomApps.QueuePending(toAdd); background = false; }
 
             using var toggle = new EventWaitHandle(false, EventResetMode.AutoReset, ToggleEventName);
             using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName);
+            using var addEvent = new EventWaitHandle(false, EventResetMode.AutoReset, AddEventName);
 
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             app.DispatcherUnhandledException += (_, e) => { Log.Error(e.Exception); e.Handled = true; };
@@ -93,11 +103,12 @@ namespace Launchpad
 
             var listener = new Thread(() =>
             {
-                var handles = new WaitHandle[] { toggle, quitEvent };
+                var handles = new WaitHandle[] { toggle, quitEvent, addEvent };
                 while (true)
                 {
                     int which = WaitHandle.WaitAny(handles);
                     if (which == 0) app.Dispatcher.BeginInvoke(window.Toggle);
+                    else if (which == 2) app.Dispatcher.BeginInvoke(window.AddPending);
                     else { app.Dispatcher.BeginInvoke(window.Quit); return; }
                 }
             }) { IsBackground = true };
@@ -107,7 +118,11 @@ namespace Launchpad
             {
                 Log.Trace("startup event");
                 if (background) window.Prewarm();
-                else window.ShowLauncher();
+                else
+                {
+                    window.ShowLauncher();
+                    window.AddPending();
+                }
                 Log.Trace("startup done");
             };
             return app.Run();
