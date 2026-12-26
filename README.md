@@ -4,6 +4,14 @@ A macOS-style Launchpad for Windows 10 and 11: a full-screen grid of every insta
 
 *(Formerly "Launchpad for Windows".)*
 
+> [!IMPORTANT]
+> **📌 Pin WAL to your taskbar. That's how it's meant to be used.**
+>
+> WAL is built to live on your taskbar, like Launchpad on the Mac dock: **one click opens it, one click (or Esc) closes it.** If you only open it from the Start menu, you're missing the point.
+>
+> - **Store version:** open Start, find **WAL**, right-click it → **Pin to taskbar**.
+> - **GitHub version:** right-click `WAL.exe` → **Show more options → Pin to taskbar**.
+
 ## Get it
 
 **Microsoft Store:** https://apps.microsoft.com/detail/9N6HNLHLJL5J (easiest: installs, updates and starts in the background automatically)
@@ -15,7 +23,9 @@ A macOS-style Launchpad for Windows 10 and 11: a full-screen grid of every insta
 3. Double-click `WAL.exe`.
    - Windows may say **"Windows protected your PC"** because the app isn't signed. Click **More info**, then **Run anyway**.
    - If it asks you to install **.NET Desktop Runtime**, click Yes, or get it from https://dotnet.microsoft.com/download/dotnet (version 8 or newer, "Desktop Runtime", x64).
-4. To pin it: right-click `WAL.exe`, choose **Show more options → Pin to taskbar**.
+4. **📌 Pin it to your taskbar (don't skip this):** right-click `WAL.exe`, choose **Show more options → Pin to taskbar**. From then on, the taskbar icon is how you open and close WAL.
+
+**Installed from the Store?** Open Start, find **WAL**, right-click it → **Pin to taskbar**.
 
 ## Using it
 
@@ -27,7 +37,7 @@ A macOS-style Launchpad for Windows 10 and 11: a full-screen grid of every insta
 - **Add any program** that isn't listed, like a portable or self-made `.exe`: **Gear → Add app...**, or drag the `.exe` (or a shortcut, `.bat` or `.cmd`) onto the WAL window, or onto `WAL.exe` itself in the GitHub version. Pick a section and it shows up like any other app, with its own icon, in search and Most Used. Right-click it → **Remove from WAL** to take it out.
 - **Most Used** at the top shows the apps you open most from WAL (recent use counts more). Right-click an app to remove it from there.
 - **Gear button** (top right): change the background (blurred desktop, blurred wallpaper, your own picture, or a solid color), how dark it is, and Most Used options.
-- **Click the icon again** while it's open to close it.
+- **Click the taskbar icon** to open it, and **click it again** while it's open to close it.
 - **Ctrl+Q** fully quits it.
 
 After the first open, it keeps running in the background so it opens instantly.
